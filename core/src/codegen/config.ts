@@ -10,6 +10,8 @@ export interface PyloConfig {
   output?: string;
   /** The Pylo app whose login providers and return URLs `loginWith` is narrowed to. */
   appId?: string;
+  /** Set to `false` to stop `pylo generate` from writing Pylo's design rules into AGENTS.md. */
+  agentRules?: boolean;
 }
 
 export function defineConfig(config: PyloConfig): PyloConfig {
@@ -21,6 +23,7 @@ export interface ResolvedPyloConfig {
   apiKey: string;
   output?: string;
   appId?: string;
+  agentRules?: boolean;
 }
 
 export async function loadConfig(cwd: string): Promise<ResolvedPyloConfig> {
