@@ -11,6 +11,7 @@ import {
   generateEntitiesFile,
 } from "./generate.js";
 import { writeGeneratedFiles } from "./write.js";
+import { writeAgentRules } from "./agent-rules.js";
 
 export { defineConfig } from "./config.js";
 export type { PyloConfig } from "./config.js";
@@ -56,6 +57,10 @@ export async function generate(options?: GenerateOptions): Promise<void> {
 
   console.log(`Writing files to ${outputDir}...`);
   writeGeneratedFiles(outputDir, files);
+
+  if (config.agentRules !== false) {
+    writeAgentRules(projectRoot, outputDir);
+  }
 
   console.log(
     `\nDone! Generated types for ${entities.length} entities in ${outputDir}`,
