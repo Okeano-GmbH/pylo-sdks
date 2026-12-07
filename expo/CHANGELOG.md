@@ -1,5 +1,17 @@
 # @pylo/expo
 
+## 0.12.0
+
+### Minor Changes
+
+- 7468e9c: `pylo generate` writes a pointer to Pylo's Design Guide into `AGENTS.md`, and into `CLAUDE.md` when one exists, so coding agents read how to build on Pylo before they rebuild permissions or computed values in app code. The block sits between `pylo-agent-rules` markers and is updated in place; the rest of the file is left alone. Set `agentRules: false` in `pylo.config.ts` to turn it off.
+
+### Patch Changes
+
+- Updated dependencies [7468e9c]
+  - @pylo/core@0.14.0
+  - @pylo/react@0.11.4
+
 ## 0.11.3
 
 ### Patch Changes
