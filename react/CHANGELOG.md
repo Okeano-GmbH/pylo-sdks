@@ -1,5 +1,12 @@
 # @pylo/react
 
+## 0.11.4
+
+### Patch Changes
+
+- Updated dependencies [7468e9c]
+  - @pylo/core@0.14.0
+
 ## 0.11.3
 
 ### Patch Changes
