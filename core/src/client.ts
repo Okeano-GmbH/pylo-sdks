@@ -177,7 +177,8 @@ interface FullEntityClient<S, E extends EntityName<S>> {
 
   // Upserts many rows in a single all-or-nothing transaction. Each element is
   // upserted individually — rows without an `id`/`_search_value` are created —
-  // and the ids of the affected rows are returned in input order.
+  // and the ids of the affected rows come back newest record first, not in
+  // input order.
   bulkUpsert(
     inputs: UpsertInput<S, E>[],
     options?: MutationRequestOptions,

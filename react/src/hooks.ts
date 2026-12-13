@@ -676,7 +676,7 @@ export function createPyloHooks<S>(options?: HooksOptions) {
 
   // Upserts many rows of one entity in a single all-or-nothing transaction.
   // Rows without an `id`/`_search_value` are created; the ids of the affected
-  // rows are returned in input order.
+  // rows come back newest record first, not in input order.
   function usePyloBulkUpsert<E extends EntityNameWith<S, "bulkUpsert">>(
     entity: E,
     mutationOptions?: Omit<
