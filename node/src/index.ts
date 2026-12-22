@@ -283,4 +283,5 @@ export type {
 
 export { PyloError } from "@pylo/core";
 
-export { graphqlRequest, extractHttpStatus } from "@pylo/auth";
+export { graphqlRequest, extractHttpStatus } from "@pylo/core";
+export type { GraphQLRequestOptions, RateLimitOptions } from "@pylo/core";

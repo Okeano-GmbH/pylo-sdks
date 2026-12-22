@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { graphqlRequest } from "../src/index.js";
-import type { RateLimitOptions } from "../src/index.js";
+import { graphqlRequest } from "../src/rate-limit.js";
+import type { RateLimitOptions } from "../src/rate-limit.js";
 
 const fetchMock = vi.fn();
 

@@ -1,5 +1,4 @@
 import {
-  graphqlRequest,
   DEFAULT_GRAPHQL_ENDPOINT,
   hasErrors,
   extractErrorMessage,
@@ -11,8 +10,9 @@ import type {
   GraphQLError,
   CustomGraphQLError,
   PyloErrorCode,
-  RateLimitOptions,
 } from "@pylo/auth";
+import { graphqlRequest } from "./rate-limit.js";
+import type { RateLimitOptions } from "./rate-limit.js";
 import {
   buildListQuery,
   buildByIdQuery,

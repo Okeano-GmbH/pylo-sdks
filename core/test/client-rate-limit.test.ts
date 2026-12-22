@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const graphqlRequest = vi.fn();
 
@@ -27,31 +27,38 @@ const client = (
     ...(rateLimit !== undefined ? { rateLimit } : {}),
   });
 
-const optionsOfLastRequest = () => graphqlRequest.mock.calls.at(-1)?.[3];
+const sentWhenThrottled = async (pylo: ReturnType<typeof client>) => {
+  graphqlRequest.mockResolvedValueOnce({
+    errors: [{ message: "Too Many Attempts.", extensions: { httpStatus: 429, retryAfter: "1" } }],
+  });
+  const settled = Promise.allSettled([pylo.contact.list({ select: { id: true } })]);
+  await vi.advanceTimersByTimeAsync(1_000);
+  await settled;
+  return graphqlRequest.mock.calls.length;
+};
 
 beforeEach(() => {
+  vi.useFakeTimers();
   graphqlRequest.mockReset();
   graphqlRequest.mockResolvedValue({ data: { contactList: { data: [] } } });
 });
 
-describe("createPyloClient rateLimit", () => {
-  it("waits by default with an API key, but not with a user's token", async () => {
-    await client().contact.list({ select: { id: true } });
-    expect(optionsOfLastRequest()).toMatchObject({ apiKey: "k", rateLimit: {} });
+afterEach(() => void vi.useRealTimers());
 
-    await client(undefined, { token: "t" }).contact.list({ select: { id: true } });
-    expect(optionsOfLastRequest()).toMatchObject({ token: "t", rateLimit: false });
+describe("createPyloClient rateLimit", () => {
+  it("waits by default with an API key", async () => {
+    expect(await sentWhenThrottled(client(undefined, { apiKey: "default" }))).toBe(2);
+  });
+
+  it("does not wait by default with a user's token", async () => {
+    expect(await sentWhenThrottled(client(undefined, { token: "t" }))).toBe(1);
   });
 
   it("passes the client's options on", async () => {
-    await client({ maxWaitMs: 5_000 }).contact.list({ select: { id: true } });
-
-    expect(optionsOfLastRequest()).toMatchObject({ rateLimit: { maxWaitMs: 5_000 } });
+    expect(await sentWhenThrottled(client({ maxWaitMs: 500 }, { apiKey: "short" }))).toBe(1);
   });
 
   it("can be turned off", async () => {
-    await client(false).contact.list({ select: { id: true } });
-
-    expect(optionsOfLastRequest()).toMatchObject({ rateLimit: false });
+    expect(await sentWhenThrottled(client(false, { apiKey: "off" }))).toBe(1);
   });
 });

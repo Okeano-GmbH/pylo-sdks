@@ -22,7 +22,6 @@ export type {
 export { decodeToken, isTokenExpired, shouldRefreshToken } from "./token.js";
 
 // GraphQL utilities
-export type { GraphQLRequestOptions, RateLimitOptions } from "./graphql.js";
 export {
   DEFAULT_GRAPHQL_ENDPOINT,
   extractErrorMessage,
