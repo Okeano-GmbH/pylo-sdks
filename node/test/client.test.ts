@@ -335,3 +335,10 @@ describe("createPyloNode — missing credentials", () => {
     ).toThrow(/requires either `apiKey` or `token`/);
   });
 });
+
+it("exports the transport, so raw queries need no dependency on @pylo/auth", async () => {
+  const auth = await import("@pylo/auth");
+  const node = await import("../src/index.js");
+  expect(node.graphqlRequest).toBe(auth.graphqlRequest);
+  expect(node.extractHttpStatus).toBe(auth.extractHttpStatus);
+});
