@@ -23,6 +23,7 @@ import {
   buildMeQuery,
   capitalize,
 } from "./query-builder.js";
+import { legacyEventListOptions, legacyListOptions, legacyRowOptions } from "./legacy-pagination.js";
 import {
   buildUpsertMutation,
   buildBulkUpsertMutation,
@@ -139,6 +140,11 @@ export interface ClientOptions {
   headers?: Record<string, string>;
   // Node before 22 has no global WebSocket; pass one, e.g. from `ws`.
   realtime?: Pick<RealtimeOptions, "WebSocket" | "windowEvents">;
+  /**
+   * Fetch every pagination field when a select has no `_pagination`, as before 0.9.0.
+   * @deprecated Temporary, for migrating to `_pagination`. The result types don't include these fields.
+   */
+  legacyPagination?: boolean;
 }
 
 // Aggregation over an entity. Split out from the rest of `EntityClient` because
@@ -943,12 +949,27 @@ export function createPyloClient<S, T = DocumentTemplateMap>(
     get(_target, prop) {
       if (typeof prop !== "string") return undefined;
       if (prop === "ingestEvents") return ingestEvents;
-      if (prop === "events") return events;
-      if (prop === "me") return me;
+      if (prop === "events") {
+        if (!options.legacyPagination) return events;
+        return {
+          ...events,
+          list: (listOptions) => events.list(legacyEventListOptions(listOptions)),
+        } satisfies EventsClient;
+      }
+      if (prop === "me") {
+        if (!options.legacyPagination) return me;
+        return ((meOptions) => me(legacyRowOptions(meOptions))) as Me<S>;
+      }
       if (prop === "files") return files;
       if (prop === "documents") return documents;
       if (prop === "realtime") return getRealtime();
-      return createEntityClient<S, EntityName<S>>(prop, endpoint, auth, getRealtime, globalHeaders);
+      const entity = createEntityClient<S, EntityName<S>>(prop, endpoint, auth, getRealtime, globalHeaders);
+      if (!options.legacyPagination) return entity;
+      return {
+        ...entity,
+        list: (listOptions) => entity.list(legacyListOptions(listOptions)),
+        byId: (id, byIdOptions) => entity.byId(id, legacyRowOptions(byIdOptions)),
+      } satisfies typeof entity;
     },
   });
 }
