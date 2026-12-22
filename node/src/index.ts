@@ -24,6 +24,11 @@ type NodeClientOptions = NodeClientCredentials & {
   rateLimit?: ClientOptions["rateLimit"];
   // `subscribe` needs a WebSocket; Node before 22 has none built in.
   realtime?: { WebSocket?: NonNullable<ClientOptions["realtime"]>["WebSocket"] };
+  /**
+   * Fetch every pagination field when a select has no `_pagination`, as before 0.7.0.
+   * @deprecated Temporary, for migrating to `_pagination`. The result types don't include these fields.
+   */
+  legacyPagination?: boolean;
 };
 
 // A JS caller can bypass the union, so the credential is checked at runtime too.
@@ -54,6 +59,7 @@ export function createPyloNode<S, T = RegisteredDocumentTemplates>(
     ...(options.realtime?.WebSocket !== undefined
       ? { realtime: { WebSocket: options.realtime.WebSocket } }
       : {}),
+    ...(options.legacyPagination !== undefined ? { legacyPagination: options.legacyPagination } : {}),
   });
 }
 

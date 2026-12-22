@@ -130,6 +130,18 @@ describe("createPyloNode — endpoint", () => {
   });
 });
 
+describe("createPyloNode — legacyPagination", () => {
+  it("passes the option on, off by default", async () => {
+    await createPyloNode<TestSchema>({ apiKey: "k" }).contact.list({ select: { id: true } });
+    expect(call()[1]).not.toContain("has_more_pages");
+
+    graphqlRequest.mockClear();
+    const client = createPyloNode<TestSchema>({ apiKey: "k", legacyPagination: true });
+    await client.contact.list({ select: { id: true } });
+    expect(call()[1]).toContain("has_more_pages");
+  });
+});
+
 describe("createPyloNode — headers", () => {
   it("sends client-level headers", async () => {
     const client = createPyloNode<TestSchema>({
