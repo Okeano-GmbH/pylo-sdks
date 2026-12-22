@@ -181,4 +181,28 @@ describe("graphqlRequest rate limit", () => {
 
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("resends with the token that is current after the wait", async () => {
+    const sent: (string | undefined)[] = [];
+    fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+      sent.push((init.headers as Record<string, string>)["Authorization"]);
+      return sent.length === 1 ? throttled("5") : ok(1);
+    });
+    let token = "old";
+    const send = () =>
+      graphqlRequest("https://api.test/graphql", "query { n }", undefined, {
+        token,
+        rateLimit: {},
+        getCredentials: async () => ({ token }),
+      });
+
+    const first = send();
+    await vi.advanceTimersByTimeAsync(0);
+    const heldBack = send();
+    token = "new";
+    await vi.advanceTimersByTimeAsync(5_000);
+    await Promise.all([first, heldBack]);
+
+    expect(sent).toEqual(["Bearer old", "Bearer new", "Bearer new"]);
+  });
 });

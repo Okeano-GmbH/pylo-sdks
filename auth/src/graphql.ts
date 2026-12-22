@@ -165,6 +165,8 @@ export interface GraphQLRequestOptions {
   headers?: Record<string, string>;
   /** Wait for `Retry-After` and resend on a 429. Off unless set. */
   rateLimit?: RateLimitOptions | false;
+  /** Asked again after a wait, so a token that was refreshed meanwhile is the one sent. */
+  getCredentials?: () => Promise<{ token?: string; apiKey?: string }>;
 }
 
 // Above the API's 60 s window, or a full window could never be waited out.
@@ -228,13 +230,15 @@ function schedule(key: string, entry: Block): void {
 }
 
 // Resolves once the credential is unblocked, or right away if the block outlasts the deadline.
-function waitForBucket(key: string, priority: number, deadline: number): Promise<void> {
+// The result says whether it waited.
+async function waitForBucket(key: string, priority: number, deadline: number): Promise<boolean> {
   const entry = blocks.get(key);
-  if (!entry || entry.until <= Date.now() || entry.until > deadline) return Promise.resolve();
-  return new Promise((release) => {
+  if (!entry || entry.until <= Date.now() || entry.until > deadline) return false;
+  await new Promise<void>((release) => {
     entry.waiters.push({ priority, deadline, release });
     if (entry.timer === undefined) schedule(key, entry);
   });
+  return true;
 }
 
 /**
@@ -249,18 +253,26 @@ export async function graphqlRequest<T>(
   const rateLimit = options?.rateLimit;
   if (!options || !rateLimit) return (await send<T>(endpoint, query, variables, options)).result;
 
-  const key = bucketKey(endpoint, options);
+  let current = options;
   const deadline = Date.now() + (rateLimit.maxWaitMs ?? DEFAULT_MAX_WAIT_MS);
   const priority = rateLimit.priority ?? 0;
 
   for (let attempt = 0; ; attempt++) {
-    await waitForBucket(key, priority, deadline);
-    const { result, response } = await send<T>(endpoint, query, variables, options);
+    if ((await waitForBucket(bucketKey(endpoint, current), priority, deadline)) && options.getCredentials) {
+      const { token, apiKey } = await options.getCredentials();
+      current = {
+        rateLimit,
+        ...(options.headers !== undefined ? { headers: options.headers } : {}),
+        ...(token !== undefined ? { token } : {}),
+        ...(apiKey !== undefined ? { apiKey } : {}),
+      };
+    }
+    const { result, response } = await send<T>(endpoint, query, variables, current);
     if (response.status !== 429) return result;
 
     // The throttle answers before the request runs, so resending cannot apply a mutation twice.
     const wait = retryAfterMs(response, attempt);
-    block(key, wait);
+    block(bucketKey(endpoint, current), wait);
     if (Date.now() + wait > deadline) return result;
   }
 }

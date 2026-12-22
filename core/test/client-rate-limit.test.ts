@@ -17,10 +17,13 @@ type Schema = {
   };
 };
 
-const client = (rateLimit?: { maxWaitMs?: number } | false) =>
+const client = (
+  rateLimit?: { maxWaitMs?: number } | false,
+  credentials: { token?: string; apiKey?: string } = { apiKey: "k" },
+) =>
   createPyloClient<Schema>({
     endpoint: "https://api.test/graphql",
-    auth: async () => ({ apiKey: "k" }),
+    auth: async () => credentials,
     ...(rateLimit !== undefined ? { rateLimit } : {}),
   });
 
@@ -32,10 +35,12 @@ beforeEach(() => {
 });
 
 describe("createPyloClient rateLimit", () => {
-  it("leaves waiting off by default", async () => {
+  it("waits by default with an API key, but not with a user's token", async () => {
     await client().contact.list({ select: { id: true } });
+    expect(optionsOfLastRequest()).toMatchObject({ apiKey: "k", rateLimit: {} });
 
-    expect(optionsOfLastRequest()).toMatchObject({ apiKey: "k", rateLimit: false });
+    await client(undefined, { token: "t" }).contact.list({ select: { id: true } });
+    expect(optionsOfLastRequest()).toMatchObject({ token: "t", rateLimit: false });
   });
 
   it("passes the client's options on", async () => {

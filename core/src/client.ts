@@ -143,7 +143,7 @@ export interface ClientOptions {
   endpoint?: string;
   auth: AuthProvider;
   headers?: Record<string, string>;
-  /** On a 429, wait for `Retry-After` and resend, up to `maxWaitMs`. Off unless set. */
+  /** On a 429, wait for `Retry-After` and resend, up to `maxWaitMs`. By default only requests with an API key wait. */
   rateLimit?: RateLimitOptions | false;
   // Node before 22 has no global WebSocket; pass one, e.g. from `ws`.
   realtime?: Pick<RealtimeOptions, "WebSocket" | "windowEvents">;
@@ -370,6 +370,7 @@ async function executeGraphQL<T>(
 
   const response = await graphqlRequest<T>(endpoint, query, variables, {
     ...credentials,
+    getCredentials: auth,
     ...(headers !== undefined ? { headers } : {}),
   });
 
@@ -930,8 +931,11 @@ export function createPyloClient<S, T = DocumentTemplateMap>(
   options: ClientOptions,
 ): PyloClient<S, T> {
   const endpoint = resolveEndpoint(options.endpoint);
-  const rateLimit = options.rateLimit ?? false;
-  const auth: RequestAuth = async () => ({ ...(await options.auth()), rateLimit });
+  const auth: RequestAuth = async () => {
+    const credentials = await options.auth();
+    // One API key carries a whole integration's traffic; a signed-in user has a bucket of their own.
+    return { ...credentials, rateLimit: options.rateLimit ?? (credentials.apiKey ? {} : false) };
+  };
   const globalHeaders = options.headers;
 
   const ingestEvents = createIngestEvents(endpoint, auth, globalHeaders);
