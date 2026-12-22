@@ -1,6 +1,6 @@
 {
   "name": "@pylo/auth",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Core authentication utilities for Pylo",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
