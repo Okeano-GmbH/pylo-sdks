@@ -12,7 +12,10 @@ export function createSecureStorage(): PyloStorage {
   return {
     getItem: (key) => SecureStore.getItemAsync(sanitize(key)),
     setItem: async (key, value) => {
-      await SecureStore.setItemAsync(sanitize(key), value);
+      // The default, WHEN_UNLOCKED, fails reads on a locked phone, so a background launch looked logged out.
+      await SecureStore.setItemAsync(sanitize(key), value, {
+        keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
+      });
     },
     removeItem: async (key) => {
       await SecureStore.deleteItemAsync(sanitize(key));
