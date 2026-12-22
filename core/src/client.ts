@@ -143,7 +143,7 @@ export interface ClientOptions {
   endpoint?: string;
   auth: AuthProvider;
   headers?: Record<string, string>;
-  /** On a 429, wait for `Retry-After` and resend, up to `maxWaitMs` (60 s). `false` returns the 429 at once. */
+  /** On a 429, wait for `Retry-After` and resend, up to `maxWaitMs`. Off unless set. */
   rateLimit?: RateLimitOptions | false;
   // Node before 22 has no global WebSocket; pass one, e.g. from `ws`.
   realtime?: Pick<RealtimeOptions, "WebSocket" | "windowEvents">;
@@ -930,7 +930,7 @@ export function createPyloClient<S, T = DocumentTemplateMap>(
   options: ClientOptions,
 ): PyloClient<S, T> {
   const endpoint = resolveEndpoint(options.endpoint);
-  const rateLimit = options.rateLimit ?? {};
+  const rateLimit = options.rateLimit ?? false;
   const auth: RequestAuth = async () => ({ ...(await options.auth()), rateLimit });
   const globalHeaders = options.headers;
 

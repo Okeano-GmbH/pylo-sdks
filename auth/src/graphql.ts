@@ -153,7 +153,7 @@ function synthesizeError<T>(message: string, httpStatus: number): GraphQLRespons
 }
 
 export interface RateLimitOptions {
-  /** Total time one request may spend waiting on 429s before the 429 is returned. Default 60 s. */
+  /** Total time one request may spend waiting on 429s before the 429 is returned. Default 120 s. */
   maxWaitMs?: number;
   /** Requests waiting on the same credential are released highest first. Default 0. */
   priority?: number;
@@ -167,11 +167,14 @@ export interface GraphQLRequestOptions {
   rateLimit?: RateLimitOptions | false;
 }
 
-const DEFAULT_MAX_WAIT_MS = 60_000;
+// Above the API's 60 s window, or a full window could never be waited out.
+const DEFAULT_MAX_WAIT_MS = 120_000;
+// setTimeout overflows past this and fires at once.
+const MAX_TIMER_MS = 2 ** 31 - 1;
 const MAX_BACKOFF_MS = 60_000;
 
-type Waiter = { priority: number; release: () => void };
-type Block = { until: number; waiters: Waiter[] };
+type Waiter = { priority: number; deadline: number; release: () => void };
+type Block = { until: number; waiters: Waiter[]; timer?: ReturnType<typeof setTimeout> | undefined };
 
 // The server counts per credential, so every client in the process holding it shares one block.
 const blocks = new Map<string, Block>();
@@ -181,7 +184,7 @@ function bucketKey(endpoint: string, options: GraphQLRequestOptions): string {
 }
 
 function retryAfterMs(response: Response, attempt: number): number {
-  const header = response.headers?.get("Retry-After");
+  const header = response.headers.get("Retry-After");
   if (header) {
     const seconds = Number(header);
     if (Number.isFinite(seconds)) return Math.max(1, seconds) * 1000;
@@ -192,26 +195,46 @@ function retryAfterMs(response: Response, attempt: number): number {
 }
 
 function block(key: string, ms: number): void {
-  const until = Date.now() + ms;
-  const existing = blocks.get(key);
-  if (existing && existing.until >= until) return;
-  const entry: Block = existing ?? { until, waiters: [] };
+  const now = Date.now();
+  for (const [other, entry] of blocks) {
+    if (entry.until <= now && entry.waiters.length === 0) blocks.delete(other);
+  }
+
+  const until = now + ms;
+  const entry = blocks.get(key);
+  if (!entry) {
+    blocks.set(key, { until, waiters: [] });
+    return;
+  }
+  if (entry.until >= until) return;
   entry.until = until;
-  blocks.set(key, entry);
-  setTimeout(() => {
-    if (blocks.get(key) !== entry || entry.until > Date.now()) return;
+  const waiters = entry.waiters;
+  entry.waiters = waiters.filter((w) => w.deadline >= until);
+  waiters.filter((w) => w.deadline < until).forEach((w) => w.release());
+}
+
+// Runs only while something waits, so a block alone never keeps a process alive.
+function schedule(key: string, entry: Block): void {
+  entry.timer = setTimeout(() => {
+    entry.timer = undefined;
+    if (entry.waiters.length === 0) return;
+    // Timers can fire a moment early, and the block may have been extended.
+    if (entry.until > Date.now()) return schedule(key, entry);
     blocks.delete(key);
     entry.waiters
       .sort((a, b) => b.priority - a.priority)
       .forEach((w) => w.release());
-  }, ms);
+  }, Math.min(MAX_TIMER_MS, Math.max(1, entry.until - Date.now())));
 }
 
 // Resolves once the credential is unblocked, or right away if the block outlasts the deadline.
 function waitForBucket(key: string, priority: number, deadline: number): Promise<void> {
   const entry = blocks.get(key);
-  if (!entry || entry.until > deadline) return Promise.resolve();
-  return new Promise((release) => entry.waiters.push({ priority, release }));
+  if (!entry || entry.until <= Date.now() || entry.until > deadline) return Promise.resolve();
+  return new Promise((release) => {
+    entry.waiters.push({ priority, deadline, release });
+    if (entry.timer === undefined) schedule(key, entry);
+  });
 }
 
 /**

@@ -32,10 +32,10 @@ beforeEach(() => {
 });
 
 describe("createPyloClient rateLimit", () => {
-  it("waits on 429s by default", async () => {
+  it("leaves waiting off by default", async () => {
     await client().contact.list({ select: { id: true } });
 
-    expect(optionsOfLastRequest()).toMatchObject({ apiKey: "k", rateLimit: {} });
+    expect(optionsOfLastRequest()).toMatchObject({ apiKey: "k", rateLimit: false });
   });
 
   it("passes the client's options on", async () => {

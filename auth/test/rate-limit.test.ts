@@ -129,4 +129,56 @@ describe("graphqlRequest rate limit", () => {
 
     expect(order).toEqual(["first", "high", "mid", "low"]);
   });
+
+  it("waits out a full window by default", async () => {
+    fetchMock
+      .mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return throttled("60");
+      })
+      .mockResolvedValueOnce(ok(1));
+
+    const pending = request({});
+    await vi.advanceTimersByTimeAsync(60_020);
+
+    expect(await pending).toEqual({ data: { n: 1 } });
+  });
+
+  // setTimeout can fire a moment before Date.now() reaches the target.
+  it("releases waiting requests when the timer fires early", async () => {
+    fetchMock.mockResolvedValueOnce(throttled("5")).mockResolvedValue(ok(1));
+    const done = vi.fn();
+
+    void request({}).then(done);
+    await vi.advanceTimersByTimeAsync(0);
+    vi.setSystemTime(Date.now() - 2);
+    await vi.advanceTimersByTimeAsync(5_010);
+
+    expect(done).toHaveBeenCalledWith({ data: { n: 1 } });
+  });
+
+  it("does not hold a request past maxWaitMs when the block is extended", async () => {
+    let answerSlow: (response: unknown) => void = () => {};
+    fetchMock
+      .mockReturnValueOnce(new Promise((resolve) => (answerSlow = resolve)))
+      .mockResolvedValue(throttled("5"));
+    const done = vi.fn();
+
+    void request({ maxWaitMs: 60_000 });
+    void request({ maxWaitMs: 10_000 }).then(done);
+    await vi.advanceTimersByTimeAsync(1_000);
+    fetchMock.mockResolvedValue(throttled("30"));
+    answerSlow(throttled("30"));
+    await vi.advanceTimersByTimeAsync(9_000);
+
+    expect(done).toHaveBeenCalledWith(expect.objectContaining({ errors: expect.anything() }));
+  });
+
+  it("leaves no timer behind when nothing waits", async () => {
+    fetchMock.mockResolvedValueOnce(throttled("30"));
+
+    await request({ maxWaitMs: 1_000 });
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
