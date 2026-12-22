@@ -13,7 +13,9 @@ import {
   useQueryClient,
   hashKey,
   type QueryClient,
+  type UseQueryOptions,
   type UseQueryResult,
+  type UseInfiniteQueryOptions,
   type UseInfiniteQueryResult,
   type UseMutationResult,
   type UseMutationOptions,
@@ -108,6 +110,25 @@ export interface LiveOption {
   live?: boolean;
 }
 
+// The parts of a query the hooks own. `select` is Pylo's field selection.
+type OwnedQueryOption = "queryKey" | "queryFn" | "queryHash" | "queryKeyHashFn" | "select";
+
+/** TanStack Query options every read hook takes next to its own, e.g. `enabled` or `staleTime`. */
+export type QueryHookOptions<T> = Omit<UseQueryOptions<T>, OwnedQueryOption>;
+
+export type InfiniteQueryHookOptions<T> = Omit<
+  // Later type parameters moved within v5, which the peer range covers from 5.0.
+  UseInfiniteQueryOptions<T, Error, InfiniteData<T, number>>,
+  OwnedQueryOption | "initialPageParam" | "getNextPageParam" | "getPreviousPageParam" | "maxPages"
+>;
+
+function toQueryOptions<O extends object>(options: O | undefined): Omit<O, OwnedQueryOption> {
+  const rest = { ...options } as Record<string, unknown>;
+  delete rest["select"];
+  delete rest["queryKeyHashFn"];
+  return rest as Omit<O, OwnedQueryOption>;
+}
+
 // The server replays a subscription's selection without request headers, so
 // with headers (a variant header, say) events can't be trusted to match the
 // cached shape and only trigger refetches.
@@ -151,14 +172,16 @@ function invalidateEntity(
   });
 }
 
-// `pagination` carries the fields `select._pagination` asked for, and is
-// undefined until the first page loads.
-export type ListHookResult<T, Sel = unknown> = {
-  data: T[] | undefined;
-  isLoading: boolean;
-  error: Error | null;
-  refetch: UseQueryResult["refetch"];
-} & (WithPagination<Sel> extends { pagination: infer D }
+// Distributes, so checking `isSuccess` still narrows `data`.
+type RowsResult<R> = R extends unknown
+  ? Omit<R, "refetch" | "promise"> & { refetch: UseQueryResult["refetch"] }
+  : never;
+
+// TanStack's result with the rows as `data`. `pagination` carries the fields
+// `select._pagination` asked for, and is undefined until the first page loads.
+// `refetch` resolves to the cached response, and `promise` is left out for the
+// same reason: neither holds just the rows.
+export type ListHookResult<T, Sel = unknown> = RowsResult<UseQueryResult<T[]>> & (WithPagination<Sel> extends { pagination: infer D }
   ? { pagination: D | undefined }
   : unknown);
 
@@ -169,7 +192,8 @@ export type InfiniteListOptions<S, E extends EntityNameWith<S, "list">, Sel exte
   select: Sel;
   filter?: FilterInput;
 } & RequestOptions &
-  LiveOption;
+  LiveOption &
+  InfiniteQueryHookOptions<InfiniteListPage>;
 
 type InfinitePagination<Sel> = Pick<
   PaginationData,
@@ -180,7 +204,14 @@ type InfinitePagination<Sel> = Pick<
 
 const INFINITE_PAGINATION_SELECT = { current_page: true, has_more_pages: true } as const;
 
-interface PageData {
+/** What `usePyloList` caches. */
+export interface ListQueryData {
+  data: unknown[];
+  pagination?: Partial<PaginationData>;
+}
+
+/** One cached page of `usePyloInfiniteList`. */
+export interface InfiniteListPage {
   data: unknown[];
   pagination: Pick<PaginationData, "current_page" | "has_more_pages">;
 }
@@ -301,7 +332,7 @@ export function createPyloHooks<S>(options?: HooksOptions) {
     const Sel extends ListSelectConstraint<S, E, Sel>,
   >(
     entity: E,
-    queryOptions: ListOptions<S, E, Sel> & RequestOptions & LiveOption,
+    queryOptions: ListOptions<S, E, Sel> & RequestOptions & LiveOption & QueryHookOptions<ListQueryData>,
   ): ListHookResult<EntityResult<S, E, Sel>, Sel> {
     const transport = useTransport();
     const merged = mergeHeaders(globalHeaders, queryOptions?.headers);
@@ -317,7 +348,8 @@ export function createPyloHooks<S>(options?: HooksOptions) {
       },
     ];
 
-    const result = useQuery({
+    const result = useQuery<ListQueryData>({
+      ...toQueryOptions(queryOptions),
       queryKey,
       queryFn: async () => {
         const { query, variables } = buildListQuery(entity as string, {
@@ -327,7 +359,7 @@ export function createPyloHooks<S>(options?: HooksOptions) {
 
         const data = (await transport(query, variables, merged)) as Record<
           string,
-          { data: unknown[]; pagination?: PaginationData }
+          ListQueryData
         >;
 
         const listKey = `${entity as string}List`;
@@ -339,7 +371,9 @@ export function createPyloHooks<S>(options?: HooksOptions) {
     useLive<Parameters<typeof applyListEvent>[0]>(
       entity,
       queryKey,
-      queryOptions.live ? { select: queryOptions.select, filter: queryOptions.filter } : null,
+      queryOptions.live && queryOptions.enabled !== false
+        ? { select: queryOptions.select, filter: queryOptions.filter }
+        : null,
       (data, event) =>
         patchable
           ? applyListEvent(data, event, queryOptions.filter?.sortby, {
@@ -349,13 +383,20 @@ export function createPyloHooks<S>(options?: HooksOptions) {
           : { data, refetch: "later" },
     );
 
-    return {
-      data: (result.data?.data ?? undefined) as EntityResult<S, E, Sel>[] | undefined,
-      ...("_pagination" in queryOptions.select && { pagination: result.data?.pagination }),
-      isLoading: result.isLoading,
-      error: result.error,
-      refetch: result.refetch,
-    } as ListHookResult<EntityResult<S, E, Sel>, Sel>;
+    const list: Record<string, unknown> = {};
+    // Getters: TanStack renders again only for the fields a component has read.
+    for (const key of Object.keys(result) as Array<keyof typeof result>) {
+      if (key === "promise") continue;
+      Object.defineProperty(list, key, { enumerable: true, configurable: true, get: () => result[key] });
+    }
+    return Object.defineProperties(list, {
+      data: { enumerable: true, value: result.data?.data },
+      isLoading: { enumerable: true, value: result.isLoading },
+      error: { enumerable: true, value: result.error },
+      ...("_pagination" in queryOptions.select && {
+        pagination: { enumerable: true, value: result.data?.pagination },
+      }),
+    }) as ListHookResult<EntityResult<S, E, Sel>, Sel>;
   }
 
   function usePyloInfiniteList<
@@ -391,7 +432,7 @@ export function createPyloHooks<S>(options?: HooksOptions) {
     useLive<Parameters<typeof applyPagesEvent>[0]>(
       entity,
       queryKey,
-      infiniteOptions.live
+      infiniteOptions.live && infiniteOptions.enabled !== false
         ? { select: infiniteOptions.select, filter: infiniteOptions.filter }
         : null,
       (data, event) =>
@@ -399,7 +440,7 @@ export function createPyloHooks<S>(options?: HooksOptions) {
           ? applyPagesEvent(data, event, infiniteOptions.filter?.sortby)
           : { data, refetch: "later" },
       () =>
-        queryClient.setQueryData<InfiniteData<PageData, number>>(queryKey, (old) =>
+        queryClient.setQueryData<InfiniteData<InfiniteListPage, number>>(queryKey, (old) =>
           old && old.pages.length > MAX_PAGES_TO_RESYNC
             ? { pages: old.pages.slice(0, 1), pageParams: old.pageParams.slice(0, 1) }
             : old,
@@ -407,6 +448,8 @@ export function createPyloHooks<S>(options?: HooksOptions) {
     );
 
     return useInfiniteQuery({
+      // As `object`: its untyped page param would widen the callbacks below.
+      ...(toQueryOptions(infiniteOptions) as object),
       queryKey,
       queryFn: async ({ pageParam }: { pageParam: number }) => {
         const select = infiniteOptions.select as { _pagination?: object };
@@ -426,22 +469,22 @@ export function createPyloHooks<S>(options?: HooksOptions) {
 
         const data = (await transport(query, variables, merged)) as Record<
           string,
-          PageData
+          InfiniteListPage
         >;
 
         const listKey = `${entity as string}List`;
         return data[listKey]!;
       },
       initialPageParam: 1,
-      getNextPageParam: (lastPage: PageData) => {
+      getNextPageParam: (lastPage: InfiniteListPage) => {
         if (lastPage.pagination.has_more_pages) {
           return lastPage.pagination.current_page + 1;
         }
         return undefined;
       },
-      select: (queryData: InfiniteData<PageData, number>) => {
+      select: (queryData: InfiniteData<InfiniteListPage, number>) => {
         const allData = dedupeById(
-          queryData.pages.flatMap((page: PageData) => page.data),
+          queryData.pages.flatMap((page: InfiniteListPage) => page.data),
         ) as Array<EntityResult<S, E, Sel>>;
 
         return {
@@ -468,7 +511,10 @@ export function createPyloHooks<S>(options?: HooksOptions) {
   >(
     entity: E,
     id: string | null | undefined,
-    queryOptions: ByIdOptions<S, E, Sel> & RequestOptions & LiveOption,
+    queryOptions: ByIdOptions<S, E, Sel> &
+      RequestOptions &
+      LiveOption &
+      QueryHookOptions<EntityResult<S, E, Sel> | null>,
   ): UseQueryResult<EntityResult<S, E, Sel> | null> {
     const transport = useTransport();
     const merged = mergeHeaders(globalHeaders, queryOptions?.headers);
@@ -478,7 +524,7 @@ export function createPyloHooks<S>(options?: HooksOptions) {
     useLive<Parameters<typeof applyRowEvent>[0]>(
       entity,
       queryKey,
-      queryOptions.live && id
+      queryOptions.live && id && queryOptions.enabled !== false
         ? {
             select: queryOptions.select,
             filter: { query: [{ condition: { field: "id", operator: "equal", value: id } }] },
@@ -488,6 +534,7 @@ export function createPyloHooks<S>(options?: HooksOptions) {
     );
 
     return useQuery({
+      ...toQueryOptions(queryOptions),
       queryKey,
       queryFn: async () => {
         const { query, variables } = buildByIdQuery(entity as string, id!, {
@@ -506,7 +553,7 @@ export function createPyloHooks<S>(options?: HooksOptions) {
 
         return result.data as EntityResult<S, E, Sel>;
       },
-      enabled: !!id,
+      enabled: id ? (queryOptions?.enabled ?? true) : false,
     });
   }
 
@@ -517,11 +564,14 @@ export function createPyloHooks<S>(options?: HooksOptions) {
   function usePyloMe<
     const Sel extends SelectConstraint<S, "me" & EntityName<S>, Sel>,
   >(
-    queryOptions: ByIdOptions<S, "me" & EntityName<S>, Sel> & RequestOptions,
+    queryOptions: ByIdOptions<S, "me" & EntityName<S>, Sel> &
+      RequestOptions &
+      QueryHookOptions<EntityResult<S, "me" & EntityName<S>, Sel>>,
   ): UseQueryResult<EntityResult<S, "me" & EntityName<S>, Sel>> {
     const transport = useTransport();
     const merged = mergeHeaders(globalHeaders, queryOptions?.headers);
     return useQuery({
+      ...toQueryOptions(queryOptions),
       queryKey: ["pylo", "me", { select: queryOptions?.select, headers: merged }],
       queryFn: async () => {
         const { query, variables } = buildMeQuery(
@@ -551,11 +601,12 @@ export function createPyloHooks<S>(options?: HooksOptions) {
     const G extends readonly AggregateGroupByInput<S, E>[] = [],
   >(
     entity: E,
-    queryOptions: AggregateOptions<S, E, M, G> & RequestOptions,
+    queryOptions: AggregateOptions<S, E, M, G> & RequestOptions & QueryHookOptions<AggregateResult<M, G>>,
   ): UseQueryResult<AggregateResult<M, G>> {
     const transport = useTransport();
     const merged = mergeHeaders(globalHeaders, queryOptions?.headers);
     return useQuery({
+      ...toQueryOptions(queryOptions),
       queryKey: [
         "pylo",
         entity,
@@ -595,11 +646,12 @@ export function createPyloHooks<S>(options?: HooksOptions) {
     const M extends Record<string, EventMetricInput>,
     const G extends readonly EventGroupByInput[] = [],
   >(
-    queryOptions: EventAggregateOptions<M, G> & RequestOptions,
+    queryOptions: EventAggregateOptions<M, G> & RequestOptions & QueryHookOptions<AggregateResult<M, G>>,
   ): UseQueryResult<AggregateResult<M, G>> {
     const transport = useTransport();
     const merged = mergeHeaders(globalHeaders, queryOptions?.headers);
     return useQuery({
+      ...toQueryOptions(queryOptions),
       queryKey: [
         "pylo",
         "events",
@@ -793,12 +845,28 @@ export function createPyloHooks<S>(options?: HooksOptions) {
   // `filter.dimensions` / `interval` / `group_by` are set, returns grouped
   // rows plus grand-total `aggregations`.
   function usePyloEventList<PS extends PaginationSelect = Record<never, never>>(
-    queryOptions?: EventListOptions<PS> & RequestOptions,
+    queryOptions?: EventListOptions<PS> & RequestOptions & QueryHookOptions<PyloEventListResult<PS>>,
   ): UseQueryResult<PyloEventListResult<PS>> {
     const transport = useTransport();
     const merged = mergeHeaders(globalHeaders, queryOptions?.headers);
     return useQuery({
-      queryKey: ["pylo", "events", "list", { ...queryOptions, headers: merged }],
+      ...toQueryOptions(queryOptions),
+      queryKey: [
+        "pylo",
+        "events",
+        "list",
+        {
+          filter: queryOptions?.filter,
+          pagination: queryOptions?.pagination,
+          _pagination: queryOptions?._pagination,
+          select_fields: queryOptions?.select_fields,
+          interval: queryOptions?.interval,
+          timezone: queryOptions?.timezone,
+          group_by: queryOptions?.group_by,
+          startTime: queryOptions?.startTime,
+          headers: merged,
+        },
+      ],
       queryFn: async () => {
         const { query, variables } = buildEventListQuery(queryOptions);
 
@@ -814,11 +882,12 @@ export function createPyloHooks<S>(options?: HooksOptions) {
 
   // Infers the property paths (and JSON types) present across recent events.
   function usePyloEventPropertyKeys(
-    queryOptions?: PyloEventPropertyKeysOptions & RequestOptions,
+    queryOptions?: PyloEventPropertyKeysOptions & RequestOptions & QueryHookOptions<PyloEventProperty[]>,
   ): UseQueryResult<PyloEventProperty[]> {
     const transport = useTransport();
     const merged = mergeHeaders(globalHeaders, queryOptions?.headers);
     return useQuery({
+      ...toQueryOptions(queryOptions),
       queryKey: [
         "pylo",
         "events",
@@ -842,11 +911,12 @@ export function createPyloHooks<S>(options?: HooksOptions) {
   // Disabled until `field` is set.
   function usePyloEventFieldValues(
     field: string | null | undefined,
-    queryOptions?: PyloEventFieldValuesOptions & RequestOptions,
+    queryOptions?: PyloEventFieldValuesOptions & RequestOptions & QueryHookOptions<PyloEventFieldValue[]>,
   ): UseQueryResult<PyloEventFieldValue[]> {
     const transport = useTransport();
     const merged = mergeHeaders(globalHeaders, queryOptions?.headers);
     return useQuery({
+      ...toQueryOptions(queryOptions),
       queryKey: [
         "pylo",
         "events",
@@ -868,7 +938,7 @@ export function createPyloHooks<S>(options?: HooksOptions) {
 
         return data["pyloEventFieldValues"] ?? [];
       },
-      enabled: !!field,
+      enabled: field ? (queryOptions?.enabled ?? true) : false,
     });
   }
 
@@ -1035,11 +1105,12 @@ export function createPyloHooks<S>(options?: HooksOptions) {
   // the relation overrides its download TTL.
   function usePyloFileUrl(
     id: string | null | undefined,
-    queryOptions?: { staleTimeMs?: number } & RequestOptions,
+    queryOptions?: { staleTimeMs?: number } & RequestOptions & QueryHookOptions<string>,
   ): UseQueryResult<string> {
     const transport = useTransport();
     const merged = mergeHeaders(globalHeaders, queryOptions?.headers);
     return useQuery({
+      ...toQueryOptions(queryOptions),
       queryKey: ["pylo", "files", "downloadUrl", id, { headers: merged }],
       queryFn: async () => {
         const data = (await transport(
@@ -1050,8 +1121,8 @@ export function createPyloHooks<S>(options?: HooksOptions) {
 
         return data.createDownload.url;
       },
-      enabled: !!id,
-      staleTime: queryOptions?.staleTimeMs ?? 4 * 60 * 1000,
+      enabled: id ? (queryOptions?.enabled ?? true) : false,
+      staleTime: queryOptions?.staleTime ?? queryOptions?.staleTimeMs ?? 4 * 60 * 1000,
     });
   }
 

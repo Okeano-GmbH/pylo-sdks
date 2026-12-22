@@ -173,3 +173,42 @@ describe("virtual entities are not reachable through entity hooks", () => {
     usePyloById("me", "id", { select: { authenticaton_method: true } });
   });
 });
+
+describe("TanStack options", () => {
+  it("keeps select inference next to them", () => {
+    const { data, pagination } = usePyloList("note", {
+      select: { id: true, _pagination: { total: true } },
+      enabled: false,
+      staleTime: 1_000,
+      placeholderData: (previous) => previous,
+    });
+    expectTypeOf(data).toEqualTypeOf<Array<{ id: string }> | undefined>();
+    expectTypeOf(pagination).toEqualTypeOf<{ total: number } | undefined>();
+  });
+
+  it("returns the TanStack fields from usePyloList, and narrows data", () => {
+    const list = usePyloList("note", { select: { id: true } });
+    expectTypeOf(list.isFetching).toEqualTypeOf<boolean>();
+    expectTypeOf(list.isPlaceholderData).toEqualTypeOf<boolean>();
+    if (list.isSuccess) expectTypeOf(list.data).toEqualTypeOf<Array<{ id: string }>>();
+  });
+
+  it("types callbacks and initial data with the selected row", () => {
+    const { data } = usePyloById("note", "id", {
+      select: { body: true },
+      enabled: (query) => {
+        expectTypeOf(query.state.data).toEqualTypeOf<{ body: string } | null | undefined>();
+        return true;
+      },
+      initialData: { body: "" },
+    });
+    expectTypeOf(data).toEqualTypeOf<{ body: string } | null | undefined>();
+  });
+
+  it("does not take the options the hook owns", () => {
+    // @ts-expect-error the hook builds the key
+    usePyloList("note", { select: { id: true }, queryKey: ["mine"] });
+    // @ts-expect-error the hook pages by itself
+    usePyloInfiniteList("note", { select: { id: true }, initialPageParam: 3 });
+  });
+});
