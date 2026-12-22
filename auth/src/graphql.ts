@@ -152,6 +152,68 @@ function synthesizeError<T>(message: string, httpStatus: number): GraphQLRespons
   return { errors: [{ message, extensions: { code, httpStatus } }] };
 }
 
+export interface RateLimitOptions {
+  /** Total time one request may spend waiting on 429s before the 429 is returned. Default 60 s. */
+  maxWaitMs?: number;
+  /** Requests waiting on the same credential are released highest first. Default 0. */
+  priority?: number;
+}
+
+export interface GraphQLRequestOptions {
+  token?: string;
+  apiKey?: string;
+  headers?: Record<string, string>;
+  /** Wait for `Retry-After` and resend on a 429. Off unless set. */
+  rateLimit?: RateLimitOptions | false;
+}
+
+const DEFAULT_MAX_WAIT_MS = 60_000;
+const MAX_BACKOFF_MS = 60_000;
+
+type Waiter = { priority: number; release: () => void };
+type Block = { until: number; waiters: Waiter[] };
+
+// The server counts per credential, so every client in the process holding it shares one block.
+const blocks = new Map<string, Block>();
+
+function bucketKey(endpoint: string, options: GraphQLRequestOptions): string {
+  return `${endpoint}\n${options.token ?? ""}\n${options.apiKey ?? ""}`;
+}
+
+function retryAfterMs(response: Response, attempt: number): number {
+  const header = response.headers?.get("Retry-After");
+  if (header) {
+    const seconds = Number(header);
+    if (Number.isFinite(seconds)) return Math.max(1, seconds) * 1000;
+    const date = Date.parse(header);
+    if (!Number.isNaN(date)) return Math.max(1000, date - Date.now());
+  }
+  return Math.min(MAX_BACKOFF_MS, 1000 * 2 ** attempt);
+}
+
+function block(key: string, ms: number): void {
+  const until = Date.now() + ms;
+  const existing = blocks.get(key);
+  if (existing && existing.until >= until) return;
+  const entry: Block = existing ?? { until, waiters: [] };
+  entry.until = until;
+  blocks.set(key, entry);
+  setTimeout(() => {
+    if (blocks.get(key) !== entry || entry.until > Date.now()) return;
+    blocks.delete(key);
+    entry.waiters
+      .sort((a, b) => b.priority - a.priority)
+      .forEach((w) => w.release());
+  }, ms);
+}
+
+// Resolves once the credential is unblocked, or right away if the block outlasts the deadline.
+function waitForBucket(key: string, priority: number, deadline: number): Promise<void> {
+  const entry = blocks.get(key);
+  if (!entry || entry.until > deadline) return Promise.resolve();
+  return new Promise((release) => entry.waiters.push({ priority, release }));
+}
+
 /**
  * Make a GraphQL request
  */
@@ -159,8 +221,33 @@ export async function graphqlRequest<T>(
   endpoint: string,
   query: string,
   variables?: Record<string, unknown>,
-  options?: { token?: string; apiKey?: string; headers?: Record<string, string> }
+  options?: GraphQLRequestOptions
 ): Promise<GraphQLResponse<T>> {
+  const rateLimit = options?.rateLimit;
+  if (!options || !rateLimit) return (await send<T>(endpoint, query, variables, options)).result;
+
+  const key = bucketKey(endpoint, options);
+  const deadline = Date.now() + (rateLimit.maxWaitMs ?? DEFAULT_MAX_WAIT_MS);
+  const priority = rateLimit.priority ?? 0;
+
+  for (let attempt = 0; ; attempt++) {
+    await waitForBucket(key, priority, deadline);
+    const { result, response } = await send<T>(endpoint, query, variables, options);
+    if (response.status !== 429) return result;
+
+    // The throttle answers before the request runs, so resending cannot apply a mutation twice.
+    const wait = retryAfterMs(response, attempt);
+    block(key, wait);
+    if (Date.now() + wait > deadline) return result;
+  }
+}
+
+async function send<T>(
+  endpoint: string,
+  query: string,
+  variables: Record<string, unknown> | undefined,
+  options: GraphQLRequestOptions | undefined,
+): Promise<{ result: GraphQLResponse<T>; response: Response }> {
   const headers: Record<string, string> = {
     ...(options?.headers ? stripProtectedHeaders(options.headers) : {}),
     "Content-Type": "application/json",
@@ -180,6 +267,10 @@ export async function graphqlRequest<T>(
     body: JSON.stringify({ query, variables }),
   });
 
+  return { response, result: await readResult<T>(response) };
+}
+
+async function readResult<T>(response: Response): Promise<GraphQLResponse<T>> {
   const body = await response.text();
 
   let parsed: GraphQLResponse<T> | undefined;

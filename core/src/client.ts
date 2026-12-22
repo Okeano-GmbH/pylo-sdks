@@ -11,6 +11,7 @@ import type {
   GraphQLError,
   CustomGraphQLError,
   PyloErrorCode,
+  RateLimitOptions,
 } from "@pylo/auth";
 import {
   buildListQuery,
@@ -95,6 +96,8 @@ import type {
   MutationRequestOptions,
 } from "./types.js";
 
+export type { RateLimitOptions };
+
 export const PYLO_DRY_RUN_HEADER = "pylo-dry-run";
 export const PYLO_DO_NOT_TRIGGER_FLOWS_HEADER = "pylo-do-not-trigger-flow";
 
@@ -133,10 +136,15 @@ export class PyloError extends Error {
 
 export type AuthProvider = () => Promise<{ token?: string; apiKey?: string }>;
 
+// The credentials of each request, plus how it waits on a 429.
+type RequestAuth = () => Promise<{ token?: string; apiKey?: string; rateLimit?: RateLimitOptions | false }>;
+
 export interface ClientOptions {
   endpoint?: string;
   auth: AuthProvider;
   headers?: Record<string, string>;
+  /** On a 429, wait for `Retry-After` and resend, up to `maxWaitMs` (60 s). `false` returns the 429 at once. */
+  rateLimit?: RateLimitOptions | false;
   // Node before 22 has no global WebSocket; pass one, e.g. from `ws`.
   realtime?: Pick<RealtimeOptions, "WebSocket" | "windowEvents">;
 }
@@ -355,7 +363,7 @@ async function executeGraphQL<T>(
   endpoint: string,
   query: string,
   variables: Record<string, unknown>,
-  auth: AuthProvider,
+  auth: RequestAuth,
   headers?: Record<string, string>,
 ): Promise<T> {
   const credentials = await auth();
@@ -443,7 +451,7 @@ export function toAggregateResult(
 async function runEntityAggregate(
   entityKey: string,
   endpoint: string,
-  auth: AuthProvider,
+  auth: RequestAuth,
   options: { metrics?: unknown } & RequestOptions,
   globalHeaders?: Record<string, string>,
 ): Promise<{ rows: unknown[]; total: Record<string, unknown> }> {
@@ -466,7 +474,7 @@ async function runEntityAggregate(
 
 async function runEventAggregate(
   endpoint: string,
-  auth: AuthProvider,
+  auth: RequestAuth,
   options: { metrics?: unknown } & RequestOptions,
   globalHeaders?: Record<string, string>,
 ): Promise<{ rows: unknown[]; total: Record<string, unknown> }> {
@@ -493,7 +501,7 @@ async function runEventAggregate(
 function createEntityClient<S, E extends EntityName<S>>(
   entityKey: string,
   endpoint: string,
-  auth: AuthProvider,
+  auth: RequestAuth,
   getRealtime: () => RealtimeClient,
   globalHeaders?: Record<string, string>,
 ): FullEntityClient<S, E> & EntityAggregateApi<S, E> {
@@ -665,7 +673,7 @@ function createEntityClient<S, E extends EntityName<S>>(
 
 function createIngestEvents(
   endpoint: string,
-  auth: AuthProvider,
+  auth: RequestAuth,
   globalHeaders?: Record<string, string>,
 ): IngestEvents {
   return async (events, options) => {
@@ -693,7 +701,7 @@ function createIngestEvents(
 
 function createEventsClient(
   endpoint: string,
-  auth: AuthProvider,
+  auth: RequestAuth,
   globalHeaders?: Record<string, string>,
 ): EventsClient {
   return {
@@ -775,7 +783,7 @@ function createEventsClient(
 
 function createMe<S>(
   endpoint: string,
-  auth: AuthProvider,
+  auth: RequestAuth,
   globalHeaders?: Record<string, string>,
 ): Me<S> {
   const me = async (options: { select: unknown } & RequestOptions) => {
@@ -805,7 +813,7 @@ function createMe<S>(
 
 function createFilesClient<S>(
   endpoint: string,
-  auth: AuthProvider,
+  auth: RequestAuth,
   globalHeaders?: Record<string, string>,
 ): FilesClient<S> {
   async function requestUploadUrl(
@@ -886,7 +894,7 @@ function createFilesClient<S>(
 
 function createDocumentsClient<T>(
   endpoint: string,
-  auth: AuthProvider,
+  auth: RequestAuth,
   globalHeaders?: Record<string, string>,
 ): DocumentsClient<T> {
   return {
@@ -922,7 +930,8 @@ export function createPyloClient<S, T = DocumentTemplateMap>(
   options: ClientOptions,
 ): PyloClient<S, T> {
   const endpoint = resolveEndpoint(options.endpoint);
-  const auth = options.auth;
+  const rateLimit = options.rateLimit ?? {};
+  const auth: RequestAuth = async () => ({ ...(await options.auth()), rateLimit });
   const globalHeaders = options.headers;
 
   const ingestEvents = createIngestEvents(endpoint, auth, globalHeaders);

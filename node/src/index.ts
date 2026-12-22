@@ -20,6 +20,7 @@ type NodeClientCredentials =
 type NodeClientOptions = NodeClientCredentials & {
   endpoint?: string;
   headers?: Record<string, string>;
+  rateLimit?: ClientOptions["rateLimit"];
   // `subscribe` needs a WebSocket; Node before 22 has none built in.
   realtime?: { WebSocket?: NonNullable<ClientOptions["realtime"]>["WebSocket"] };
 };
@@ -48,6 +49,7 @@ export function createPyloNode<S, T = RegisteredDocumentTemplates>(
     ...(options.endpoint !== undefined ? { endpoint: options.endpoint } : {}),
     auth: resolveAuth(options),
     ...(options.headers !== undefined ? { headers: options.headers } : {}),
+    ...(options.rateLimit !== undefined ? { rateLimit: options.rateLimit } : {}),
     ...(options.realtime?.WebSocket !== undefined
       ? { realtime: { WebSocket: options.realtime.WebSocket } }
       : {}),
