@@ -4,7 +4,12 @@ const getItemAsync = vi.fn();
 const setItemAsync = vi.fn();
 const deleteItemAsync = vi.fn();
 
-vi.mock("expo-secure-store", () => ({ getItemAsync, setItemAsync, deleteItemAsync }));
+vi.mock("expo-secure-store", () => ({
+  getItemAsync,
+  setItemAsync,
+  deleteItemAsync,
+  AFTER_FIRST_UNLOCK: 0,
+}));
 
 const { createSecureStorage } = await import("../src/storage.js");
 
@@ -23,7 +28,7 @@ describe("createSecureStorage", () => {
     expect(getItemAsync).toHaveBeenCalledWith("pylo_auth_token");
 
     await storage.setItem("pylo:auth token", "v");
-    expect(setItemAsync).toHaveBeenCalledWith("pylo_auth_token", "v");
+    expect(setItemAsync).toHaveBeenCalledWith("pylo_auth_token", "v", { keychainAccessible: 0 });
 
     await storage.removeItem("pylo:auth token");
     expect(deleteItemAsync).toHaveBeenCalledWith("pylo_auth_token");
