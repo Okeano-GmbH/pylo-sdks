@@ -1,5 +1,39 @@
 # @pylo/nextjs
 
+## 0.12.0
+
+### Minor Changes
+
+- 294d0aa: Read hooks take TanStack Query options next to their own, as the mutation hooks already do: `enabled`, `staleTime`, `refetchInterval`, `placeholderData` and the rest.
+  
+  ```ts
+  usePyloList("contact", { select: { name: true }, enabled: isOpen, staleTime: 60_000 });
+  ```
+  
+  `queryKey`, `queryFn` and TanStack's `select` stay with the hook, since `select` is the Pylo field selection. `usePyloById`, `usePyloFileUrl` and `usePyloEventFieldValues` still wait for their id or field when `enabled` is true. With `enabled: false`, `live` opens no subscription.
+  
+  `usePyloList` returns TanStack's other result fields too, such as `isFetching`, `isPlaceholderData` and `isSuccess`. `data` is still the array of rows.
+- c934d18: Requests with an API key wait out a 429 instead of failing. The client reads `Retry-After`, holds the request and every other request with the same credential in the process, and resends once the window resets. After `maxWaitMs` (120 s by default) it gives up and throws the 429 as before. The API rejects a throttled request before running it, so a resent mutation is applied once.
+  
+  ```ts
+  createPyloNode({ apiKey, rateLimit: { maxWaitMs: 180_000, priority: 1 } });
+  createPyloNode({ apiKey, rateLimit: false }); // throw the 429 at once, as before
+  ```
+  
+  Waiting requests are released highest `priority` first. With a token function, the token is read again after the wait, so one refreshed meanwhile is used.
+  
+  `createPyloNode` waits with a token too. `createPyloClient` and `createPyloServer` wait by default only with an API key, so requests of a signed-in user still fail fast. `graphqlRequest` waits only when `rateLimit` is set, so login and token refresh never do.
+
+### Patch Changes
+
+- Updated dependencies [9b69212]
+- Updated dependencies [294d0aa]
+- Updated dependencies [c934d18]
+  - @pylo/core@0.15.0
+  - @pylo/react@0.12.0
+  - @pylo/auth@0.3.0
+  - @pylo/auth-nextjs@0.2.4
+
 ## 0.11.0
 
 ### Minor Changes

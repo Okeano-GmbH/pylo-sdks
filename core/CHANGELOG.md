@@ -1,5 +1,28 @@
 # @pylo/core
 
+## 0.15.0
+
+### Minor Changes
+
+- 9b69212: `legacyPagination: true` on `createPyloNode` and `createPyloClient` returns pagination fields without `_pagination`, as versions before `@pylo/node` 0.7.0 and `@pylo/core` 0.9.0 did. Lists and `events.list()` fetch every field, relations fetch them when `pagination` is set. A select with `_pagination` keeps the new behavior, so callers can be migrated one at a time.
+  
+  The option is temporary and deprecated from the start. It is off by default, and the result types don't include the extra fields.
+- c934d18: Requests with an API key wait out a 429 instead of failing. The client reads `Retry-After`, holds the request and every other request with the same credential in the process, and resends once the window resets. After `maxWaitMs` (120 s by default) it gives up and throws the 429 as before. The API rejects a throttled request before running it, so a resent mutation is applied once.
+  
+  ```ts
+  createPyloNode({ apiKey, rateLimit: { maxWaitMs: 180_000, priority: 1 } });
+  createPyloNode({ apiKey, rateLimit: false }); // throw the 429 at once, as before
+  ```
+  
+  Waiting requests are released highest `priority` first. With a token function, the token is read again after the wait, so one refreshed meanwhile is used.
+  
+  `createPyloNode` waits with a token too. `createPyloClient` and `createPyloServer` wait by default only with an API key, so requests of a signed-in user still fail fast. `graphqlRequest` waits only when `rateLimit` is set, so login and token refresh never do.
+
+### Patch Changes
+
+- Updated dependencies [c934d18]
+  - @pylo/auth@0.3.0
+
 ## 0.14.0
 
 ### Minor Changes
