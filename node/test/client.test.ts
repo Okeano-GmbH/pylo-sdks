@@ -50,6 +50,22 @@ afterEach(() => {
 
 const call = () => graphqlRequest.mock.calls[0]!;
 
+describe("createPyloNode rateLimit", () => {
+  it.each([
+    [undefined, {}],
+    [{ maxWaitMs: 5_000 }, { maxWaitMs: 5_000 }],
+    [false, false],
+  ] as const)("sends %o as %o", async (rateLimit, sent) => {
+    const client = createPyloNode<TestSchema>({
+      apiKey: "k",
+      ...(rateLimit !== undefined ? { rateLimit } : {}),
+    });
+    await client.contact.list({ select: { id: true } });
+
+    expect(graphqlRequest.mock.calls[0]?.[3]).toMatchObject({ rateLimit: sent });
+  });
+});
+
 describe("createPyloNode — auth", () => {
   it("authenticates with the api key, not a bearer token", async () => {
     const client = createPyloNode<TestSchema>({ apiKey: "secret-key" });

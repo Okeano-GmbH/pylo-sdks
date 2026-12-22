@@ -163,6 +163,7 @@ export {
 export type {
   AuthProvider,
   ClientOptions,
+  RateLimitOptions,
   EntityClient,
   EntityAggregateApi,
   IngestEvents,
