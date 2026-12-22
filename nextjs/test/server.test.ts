@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const graphqlRequest = vi.fn();
 
@@ -24,13 +24,25 @@ beforeEach(() => {
 });
 
 describe("createPyloServer rateLimit", () => {
-  it.each([
-    ["an API key", { apiKey: "k" }, { apiKey: "k", rateLimit: {} }],
-    ["the signed-in user", {}, { token: "user-token", rateLimit: false }],
-    ["an override", { rateLimit: { maxWaitMs: 5 } }, { rateLimit: { maxWaitMs: 5 } }],
-  ])("with %s", async (_name, options, sent) => {
-    await createPyloServer<TestSchema>(options).contact.list({ select: { id: true } });
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
 
-    expect(graphqlRequest.mock.calls[0]?.[3]).toMatchObject(sent);
+  it.each([
+    ["an API key", { apiKey: "k" }, { apiKey: "k" }, 2],
+    ["the signed-in user", {}, { token: "user-token" }, 1],
+    ["an override", { rateLimit: { maxWaitMs: 5_000 } }, { token: "user-token" }, 2],
+  ])("with %s", async (_name, options, credentials, sent) => {
+    graphqlRequest.mockResolvedValueOnce({
+      errors: [{ message: "Too Many Attempts.", extensions: { httpStatus: 429, retryAfter: "1" } }],
+    });
+    const settled = Promise.allSettled([
+      createPyloServer<TestSchema>(options).contact.list({ select: { id: true } }),
+    ]);
+    // Clears the block an earlier case left on the same token.
+    await vi.advanceTimersByTimeAsync(3_000);
+    await settled;
+
+    expect(graphqlRequest).toHaveBeenCalledTimes(sent);
+    expect(graphqlRequest.mock.calls[0]?.[3]).toMatchObject(credentials);
   });
 });

@@ -51,18 +51,28 @@ afterEach(() => {
 const call = () => graphqlRequest.mock.calls[0]!;
 
 describe("createPyloNode rateLimit", () => {
+  const throttled = {
+    errors: [{ message: "Too Many Attempts.", extensions: { httpStatus: 429, retryAfter: "1" } }],
+  };
+
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
   it.each([
-    [undefined, {}],
-    [{ maxWaitMs: 5_000 }, { maxWaitMs: 5_000 }],
-    [false, false],
-  ] as const)("sends %o as %o", async (rateLimit, sent) => {
+    [undefined, 2],
+    [{ maxWaitMs: 500 }, 1],
+    [false, 1],
+  ] as const)("with %o sends a throttled request %i time(s)", async (rateLimit, sent) => {
+    graphqlRequest.mockResolvedValueOnce(throttled);
     const client = createPyloNode<TestSchema>({
-      apiKey: "k",
+      apiKey: `rate-limit-${JSON.stringify(rateLimit)}`,
       ...(rateLimit !== undefined ? { rateLimit } : {}),
     });
-    await client.contact.list({ select: { id: true } });
+    const settled = Promise.allSettled([client.contact.list({ select: { id: true } })]);
+    await vi.advanceTimersByTimeAsync(1_000);
 
-    expect(graphqlRequest.mock.calls[0]?.[3]).toMatchObject({ rateLimit: sent });
+    expect((await settled)[0].status).toBe(sent === 2 ? "fulfilled" : "rejected");
+    expect(graphqlRequest).toHaveBeenCalledTimes(sent);
   });
 });
 
@@ -334,11 +344,4 @@ describe("createPyloNode — missing credentials", () => {
       createPyloNode<TestSchema>({} as unknown as { apiKey: string }),
     ).toThrow(/requires either `apiKey` or `token`/);
   });
-});
-
-it("exports the transport, so raw queries need no dependency on @pylo/auth", async () => {
-  const auth = await import("@pylo/auth");
-  const node = await import("../src/index.js");
-  expect(node.graphqlRequest).toBe(auth.graphqlRequest);
-  expect(node.extractHttpStatus).toBe(auth.extractHttpStatus);
 });

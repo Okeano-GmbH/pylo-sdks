@@ -147,7 +147,10 @@ export type {
 } from "./documents.js";
 
 // Header utilities
-export { mergeHeaders } from "@pylo/auth";
+export { mergeHeaders, extractHttpStatus } from "@pylo/auth";
+
+export { graphqlRequest } from "./rate-limit.js";
+export type { GraphQLRequestOptions } from "./rate-limit.js";
 
 // Client
 export {

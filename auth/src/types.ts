@@ -109,8 +109,8 @@ export type PyloErrorCode =
  */
 export interface GraphQLError {
   message: string;
-  /** `httpStatus` is set by the SDK on errors from a non-2xx response. */
-  extensions?: { code?: PyloErrorCode | string; httpStatus?: number };
+  /** The SDK sets `httpStatus` on errors from a non-2xx response, and `retryAfter` to the `Retry-After` header of a 429. */
+  extensions?: { code?: PyloErrorCode | string; httpStatus?: number; retryAfter?: string };
 }
 
 /**
