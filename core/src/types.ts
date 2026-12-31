@@ -294,10 +294,11 @@ export type NumericFieldName<S, E extends EntityName<S>> = Exclude<
 >;
 
 // One metric. `"count"` is shorthand for counting rows; `{ count: field }` counts
-// that field's distinct values.
+// that field's distinct values, and with `distinct: false` the rows that have a
+// value in it.
 export type AggregateMetricInput<S, E extends EntityName<S>> =
   | "count"
-  | { count: FieldName<S, E> | "*" }
+  | { count: FieldName<S, E> | "*"; distinct?: boolean }
   | { sum: NumericFieldName<S, E> }
   | { avg: NumericFieldName<S, E> }
   | { min: NumericFieldName<S, E> }

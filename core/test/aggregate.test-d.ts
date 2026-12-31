@@ -54,6 +54,7 @@ describe("aggregate metrics", () => {
         revenue: { sum: "amount" },
         biggest: { max: "amount" },
         distinctStatuses: { count: "status" },
+        withStatus: { count: "status", distinct: false },
       },
     });
 

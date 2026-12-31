@@ -421,7 +421,8 @@ function toAggregateInputs(metrics: unknown): AggregateInput[] {
       );
     }
 
-    const entries = Object.entries(metric as Record<string, unknown>);
+    const { distinct, ...functions } = metric as Record<string, unknown>;
+    const entries = Object.entries(functions);
     if (entries.length !== 1) {
       throw new Error(
         `Metric "${alias}" must set exactly one aggregate function (got ${entries.length}).`,
@@ -437,8 +438,16 @@ function toAggregateInputs(metrics: unknown): AggregateInput[] {
     if (typeof field !== "string" || field.length === 0) {
       throw new Error(`Metric "${alias}" (${fn}) requires a field name.`);
     }
+    if (distinct !== undefined && (fn !== "count" || typeof distinct !== "boolean")) {
+      throw new Error(`Metric "${alias}": 'distinct' must be a boolean next to 'count'.`);
+    }
 
-    result.push({ function: fn as AggregateInput["function"], field, alias });
+    result.push({
+      function: fn as AggregateInput["function"],
+      field,
+      alias,
+      ...(distinct !== undefined ? { distinct } : {}),
+    });
   }
 
   if (result.length === 0) {
