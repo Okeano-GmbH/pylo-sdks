@@ -123,6 +123,7 @@ export interface AggregateInput {
   field: string;
   function: AggregateFunction;
   alias?: string;
+  distinct?: boolean;
 }
 
 export interface TimeBucketInput {
@@ -301,9 +302,10 @@ export interface AggregateResult<M, G extends readonly unknown[]> {
 
 // Events are schemaless, so metric fields are plain strings: a top-level column
 // (`event_name`, `ts`, `source`) or a dotted property path (`order.total`).
+// `count` works as in `AggregateMetricInput`.
 export type EventMetricInput =
   | "count"
-  | { count: string }
+  | { count: string; distinct?: boolean }
   | { sum: string }
   | { avg: string }
   | { min: string }

@@ -126,6 +126,35 @@ describe("buildEntityAggregateQuery", () => {
     ).toThrow(/time bucket requires a 'field'/);
   });
 
+  it("passes `distinct` through next to `count`, for entities and events", () => {
+    const metrics = {
+      statuses: { count: "status" },
+      withStatus: { count: "status", distinct: false },
+    };
+    const expected = [
+      { function: "count", field: "status", alias: "statuses" },
+      { function: "count", field: "status", alias: "withStatus", distinct: false },
+    ];
+
+    expect(
+      filterOf(buildEntityAggregateQuery("Order", { metrics }).variables).aggregate,
+    ).toEqual(expected);
+    expect(filterOf(buildEventAggregateQuery({ metrics }).variables).aggregate).toEqual(
+      expected,
+    );
+  });
+
+  it("rejects `distinct` on another function or with a non-boolean", () => {
+    for (const metric of [
+      { sum: "amount", distinct: true },
+      { count: "status", distinct: "status" },
+    ]) {
+      expect(() =>
+        buildEntityAggregateQuery("Order", { metrics: { n: metric } }),
+      ).toThrow(/'distinct' must be a boolean next to 'count'/);
+    }
+  });
+
   it("rejects a metric with no aggregate function", () => {
     expect(() =>
       buildEntityAggregateQuery("Order", { metrics: { n: {} } }),
