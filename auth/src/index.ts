@@ -13,6 +13,7 @@ export type {
   PyloErrorCode,
   LoginResponse,
   RefreshTokenResponse,
+  RequestLoginCodeResponse,
   MeResponse,
   SocialProvider,
   LoginHandoffResponse,
@@ -37,9 +38,14 @@ export {
 export {
   LOGIN_MUTATION,
   REFRESH_TOKEN_MUTATION,
+  REQUEST_LOGIN_CODE_MUTATION,
   REDEEM_LOGIN_HANDOFF_MUTATION,
   ME_QUERY,
 } from "./mutations.js";
+
+// Login
+export { requestLoginCode } from "./login-code.js";
+export { loginError, networkError } from "./login-error.js";
 
 // Social login handoff
 export type { HandoffCrypto } from "./handoff.js";

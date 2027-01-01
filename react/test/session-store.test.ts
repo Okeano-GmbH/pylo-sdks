@@ -171,6 +171,51 @@ describe("login", () => {
   });
 });
 
+describe("loginWithCode", () => {
+  it("sends the code without a password and signs in", async () => {
+    const token = fresh();
+    graphqlRequest.mockResolvedValue({
+      data: { login: { data: { auth_token: token, refresh_token: "r1" } } },
+    });
+
+    const store = createSessionStore({ ...options(), appId: "app-1" });
+    const result = await store.loginWithCode("a@b.c", "K7M-4QX");
+
+    expect(result.success).toBe(true);
+    expect(store.getState()).toEqual({ status: "loggedIn", token });
+    expect(graphqlRequest.mock.calls[0]?.[2]).toEqual({
+      input: { email: "a@b.c", login_code: "K7M-4QX", pylo_app_id: "app-1" },
+    });
+  });
+
+  it("tells a reached limit from a wrong code", async () => {
+    graphqlRequest.mockResolvedValue({
+      errors: [{ message: "Too many", extensions: { code: "TOO_MANY_REQUESTS" } }],
+    });
+
+    const store = createSessionStore(options());
+    const result = await store.loginWithCode("a@b.c", "K7M-4QX");
+
+    expect(result.error?.code).toBe("TOO_MANY_REQUESTS");
+    expect(store.getState().status).toBe("loggedOut");
+  });
+});
+
+describe("loginWithInvite", () => {
+  it("sends only the code and the new password", async () => {
+    graphqlRequest.mockResolvedValue({
+      data: { login: { data: { auth_token: fresh(), refresh_token: "r1" } } },
+    });
+
+    const store = createSessionStore({ ...options(), appId: "app-1" });
+
+    expect((await store.loginWithInvite("invite-1", "pw")).success).toBe(true);
+    expect(graphqlRequest.mock.calls[0]?.[2]).toEqual({
+      input: { password: "pw", pylo_user_invite_code: "invite-1" },
+    });
+  });
+});
+
 describe("redeemHandoff", () => {
   const redeemed = (token: string, redirect: string | null) => ({
     data: {

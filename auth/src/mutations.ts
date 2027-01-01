@@ -20,6 +20,16 @@ export const REFRESH_TOKEN_MUTATION = `
   }
 `;
 
+export const REQUEST_LOGIN_CODE_MUTATION = `
+  mutation RequestLoginCode($input: PyloLoginCodeRequestInput!) {
+    requestLoginCode(input: $input) {
+      data {
+        success
+      }
+    }
+  }
+`;
+
 export const ME_QUERY = `
   query Me {
     me {

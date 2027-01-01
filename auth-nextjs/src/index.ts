@@ -20,9 +20,12 @@ export {
   loggedIn,
   requireAuth,
   login,
+  loginWithCode,
+  loginWithInvite,
   logout,
   refreshTokens,
 } from "./server.js";
+export type { LoginOptions } from "./server.js";
 
 // Cookie utilities
 export {
