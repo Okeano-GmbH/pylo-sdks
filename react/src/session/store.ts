@@ -3,6 +3,9 @@ import {
   hasErrors,
   extractErrorMessage,
   isUnauthorizedError,
+  loginError,
+  networkError,
+  requestLoginCode,
   shouldRefreshToken,
   safeRedirectPath,
   LOGIN_MUTATION,
@@ -45,6 +48,11 @@ export interface SessionStore {
   /** Forces a refresh regardless of expiry. Used after a rejected request. */
   refresh(): Promise<string | null>;
   login(email: string, password: string): Promise<AuthResult>;
+  /** Emails a login code. Succeeds for unknown addresses too. */
+  requestLoginCode(email: string): Promise<AuthResult>;
+  loginWithCode(email: string, code: string): Promise<AuthResult>;
+  /** Redeems an invite or password reset code: sets the password and logs the user in. */
+  loginWithInvite(inviteCode: string, password: string): Promise<AuthResult>;
   /** Exchanges a social login handoff code. A failure leaves any existing session intact. */
   redeemHandoff(code: string, verifier: string): Promise<AuthResult & { redirect?: string }>;
   logout(): Promise<void>;
@@ -76,6 +84,27 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
   async function startSession(auth: string, refresh: string): Promise<void> {
     await persist(auth, refresh);
     options.onLogin?.();
+  }
+
+  const appInput = options.appId !== undefined ? { pylo_app_id: options.appId } : {};
+
+  async function login(input: Record<string, string>): Promise<AuthResult> {
+    // A slow init landing after persist would revert the new session to loggedOut.
+    await init();
+    let response: GraphQLResponse<LoginResponse>;
+    try {
+      response = await graphqlRequest<LoginResponse>(options.endpoint, LOGIN_MUTATION, { input });
+    } catch (error) {
+      return { success: false, error: networkError(error) };
+    }
+
+    const error = loginError(response);
+    if (error) return { success: false, error };
+
+    const { auth_token, refresh_token } = response.data!.login.data;
+    await startSession(auth_token, refresh_token);
+
+    return { success: true, authToken: auth_token, refreshToken: refresh_token };
   }
 
   async function clear(): Promise<void> {
@@ -172,41 +201,18 @@ export function createSessionStore(options: SessionStoreOptions): SessionStore {
 
     refresh,
 
-    async login(email, password) {
-      const response = await graphqlRequest<LoginResponse>(
-        options.endpoint,
-        LOGIN_MUTATION,
-        {
-          input: {
-            email,
-            password,
-            ...(options.appId !== undefined ? { pylo_app_id: options.appId } : {}),
-          },
-        },
-      );
+    login: (email, password) => login({ email, password, ...appInput }),
 
-      if (hasErrors(response)) {
-        return {
-          success: false,
-          error: {
-            code: "INVALID_CREDENTIALS",
-            message: extractErrorMessage(response.errors) ?? "Login failed",
-          },
-        };
-      }
+    requestLoginCode: (email) =>
+      requestLoginCode(email, {
+        endpoint: options.endpoint,
+        ...(options.appId !== undefined ? { appId: options.appId } : {}),
+      }),
 
-      if (!response.data) {
-        return {
-          success: false,
-          error: { code: "SERVER_ERROR", message: "No data returned" },
-        };
-      }
+    loginWithCode: (email, code) => login({ email, login_code: code, ...appInput }),
 
-      const { auth_token, refresh_token } = response.data.login.data;
-      await startSession(auth_token, refresh_token);
-
-      return { success: true, authToken: auth_token, refreshToken: refresh_token };
-    },
+    loginWithInvite: (inviteCode, password) =>
+      login({ password, pylo_user_invite_code: inviteCode }),
 
     async redeemHandoff(code, verifier) {
       // A slow init landing after persist would revert the new session to loggedOut.

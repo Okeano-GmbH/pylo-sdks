@@ -57,7 +57,12 @@ export interface AuthError {
     | "NETWORK_ERROR"
     | "SERVER_ERROR"
     | "LOGIN_FAILED"
-    | "CANCELLED";
+    | "CANCELLED"
+    /** An input was rejected, such as an invalid email address. `message` says why. */
+    | "VALIDATION_ERROR"
+    /** The account exists, but not in the app's customer. */
+    | "NO_ACCESS"
+    | "TOO_MANY_REQUESTS";
   message: string;
 }
 
@@ -98,6 +103,8 @@ export type PyloErrorCode =
   | "FORBIDDEN"
   | "VALIDATION_ERROR"
   | "NOT_FOUND"
+  | "TOO_MANY_REQUESTS"
+  | "NO_ACCESS_TO_CUSTOMER"
   | "GRAPHQL_PARSE_FAILED"
   | "GRAPHQL_VALIDATION_FAILED"
   | "DATABASE_ERROR"
@@ -132,6 +139,17 @@ export interface LoginResponse {
     data: {
       auth_token: string;
       refresh_token: string;
+    };
+  };
+}
+
+/**
+ * Login code request API response
+ */
+export interface RequestLoginCodeResponse {
+  requestLoginCode: {
+    data: {
+      success: boolean;
     };
   };
 }

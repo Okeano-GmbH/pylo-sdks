@@ -197,6 +197,11 @@ export interface PyloAuth<P extends string = SocialProvider, U extends string = 
   isLoggedIn: boolean;
   user: PyloUser | undefined;
   login: (email: string, password: string) => Promise<AuthResult>;
+  /** Emails a login code. Succeeds for unknown addresses too. */
+  requestLoginCode: (email: string) => Promise<AuthResult>;
+  loginWithCode: (email: string, code: string) => Promise<AuthResult>;
+  /** Redeems an invite or password reset code: sets the password and logs the user in. */
+  loginWithInvite: (inviteCode: string, password: string) => Promise<AuthResult>;
   logout: () => Promise<void>;
   getToken: () => Promise<string | null>;
 }
@@ -223,6 +228,24 @@ export function usePyloAuth(): PyloAuth {
         throw new Error("login is unavailable when PyloProvider is given getToken");
       }
       return store.login(email, password);
+    },
+    requestLoginCode: async (email) => {
+      if (!store) {
+        throw new Error("requestLoginCode is unavailable when PyloProvider is given getToken");
+      }
+      return store.requestLoginCode(email);
+    },
+    loginWithCode: async (email, code) => {
+      if (!store) {
+        throw new Error("loginWithCode is unavailable when PyloProvider is given getToken");
+      }
+      return store.loginWithCode(email, code);
+    },
+    loginWithInvite: async (inviteCode, password) => {
+      if (!store) {
+        throw new Error("loginWithInvite is unavailable when PyloProvider is given getToken");
+      }
+      return store.loginWithInvite(inviteCode, password);
     },
     logout: async () => {
       if (!store) {

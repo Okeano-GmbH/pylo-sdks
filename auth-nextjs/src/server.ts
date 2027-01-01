@@ -3,12 +3,15 @@ import {
   hasErrors,
   extractErrorMessage,
   isUnauthorizedError,
+  loginError,
+  networkError,
   DEFAULT_GRAPHQL_ENDPOINT,
   LOGIN_MUTATION,
   REFRESH_TOKEN_MUTATION,
   ME_QUERY,
   type PyloUser,
   type AuthResult,
+  type GraphQLResponse,
   type LoginResponse,
   type RefreshTokenResponse,
   type MeResponse,
@@ -43,8 +46,10 @@ export async function getUser(): Promise<PyloUser | null> {
   const token = await getAuthToken();
   if (!token) return null;
 
-  const endpoint = getEndpoint();
+  return fetchUser(token, getEndpoint());
+}
 
+async function fetchUser(token: string, endpoint: string): Promise<PyloUser | null> {
   const response = await graphqlRequest<MeResponse>(
     endpoint,
     ME_QUERY,
@@ -127,6 +132,15 @@ export async function requireAuth(options?: RequireAuthOptions): Promise<PyloUse
   return user;
 }
 
+export interface LoginOptions {
+  /**
+   * The app to log in to. Default: `PYLO_APP_ID`, which names the session cookies in any case.
+   */
+  appId?: string;
+  /** GraphQL API endpoint. Default: `PYLO_GRAPHQL_ENDPOINT` */
+  endpoint?: string;
+}
+
 /**
  * Authenticate a user with email and password.
  * Sets auth cookies on success.
@@ -143,49 +157,81 @@ export async function requireAuth(options?: RequireAuthOptions): Promise<PyloUse
  * }
  * ```
  */
-export async function login(email: string, password: string): Promise<AuthResult> {
-  const appId = process.env.PYLO_APP_ID;
-  const endpoint = getEndpoint();
+export async function login(
+  email: string,
+  password: string,
+  options: LoginOptions = {},
+): Promise<AuthResult> {
+  return startSession({ email, password, ...appInput(options) }, options);
+}
 
-  const response = await graphqlRequest<LoginResponse>(
-    endpoint,
-    LOGIN_MUTATION,
-    { input: { email, password, ...(appId ? { pylo_app_id: appId } : {}) } }
-  );
+/**
+ * Authenticate a user with a code sent by email.
+ * Sets auth cookies on success. Request the code in the browser, with `requestLoginCode` from
+ * `@pylo/auth-nextjs/client`.
+ *
+ * @example
+ * ```ts
+ * 'use server'
+ * import { loginWithCode } from '@pylo/auth-nextjs'
+ *
+ * export async function loginWithCodeAction(email: string, code: string) {
+ *   const { success, error } = await loginWithCode(email, code)
+ *   return { success, error }
+ * }
+ * ```
+ */
+export async function loginWithCode(
+  email: string,
+  code: string,
+  options: LoginOptions = {},
+): Promise<AuthResult> {
+  return startSession({ email, login_code: code, ...appInput(options) }, options);
+}
 
-  if (hasErrors(response)) {
-    const message = extractErrorMessage(response.errors) ?? "Login failed";
-    return {
-      success: false,
-      error: { code: "INVALID_CREDENTIALS", message },
-    };
+/**
+ * Redeem the code of an invite or a password reset: sets the user's password and logs them in.
+ * The code names the user and the app, so it needs neither.
+ */
+export async function loginWithInvite(
+  inviteCode: string,
+  password: string,
+  options: Pick<LoginOptions, "endpoint"> = {},
+): Promise<AuthResult> {
+  return startSession({ password, pylo_user_invite_code: inviteCode }, options);
+}
+
+function appInput({ appId = process.env.PYLO_APP_ID }: LoginOptions) {
+  return appId ? { pylo_app_id: appId } : {};
+}
+
+async function startSession(
+  input: Record<string, string>,
+  { endpoint = getEndpoint() }: Pick<LoginOptions, "endpoint">,
+): Promise<AuthResult> {
+  let response: GraphQLResponse<LoginResponse>;
+  try {
+    response = await graphqlRequest<LoginResponse>(endpoint, LOGIN_MUTATION, { input });
+  } catch (error) {
+    return { success: false, error: networkError(error) };
   }
 
-  if (!response.data) {
-    return {
-      success: false,
-      error: { code: "SERVER_ERROR", message: "No data returned" },
-    };
-  }
+  const error = loginError(response);
+  if (error) return { success: false, error };
 
-  const { auth_token, refresh_token } = response.data.login.data;
+  const { auth_token, refresh_token } = response.data!.login.data;
 
   await setAuthCookies(auth_token, refresh_token);
 
-  // Fetch user after login
-  const user = await getUser();
+  // With the new token: `getAuthToken` can still see the one the request came with.
+  const user = await fetchUser(auth_token, endpoint).catch(() => null);
 
-  const result: AuthResult = {
+  return {
     success: true,
     authToken: auth_token,
     refreshToken: refresh_token,
+    ...(user ? { user } : {}),
   };
-
-  if (user) {
-    result.user = user;
-  }
-
-  return result;
 }
 
 /**
