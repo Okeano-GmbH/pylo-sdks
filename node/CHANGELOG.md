@@ -1,5 +1,13 @@
 # @pylo/node
 
+## 0.15.1
+
+### Patch Changes
+
+- Updated dependencies [c309096]
+  - @pylo/auth@0.5.0
+  - @pylo/core@0.17.1
+
 ## 0.15.0
 
 ### Minor Changes

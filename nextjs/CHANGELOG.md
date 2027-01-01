@@ -1,5 +1,15 @@
 # @pylo/nextjs
 
+## 0.13.1
+
+### Patch Changes
+
+- Updated dependencies [c309096]
+  - @pylo/auth@0.5.0
+  - @pylo/auth-nextjs@0.3.0
+  - @pylo/react@0.14.0
+  - @pylo/core@0.17.1
+
 ## 0.13.0
 
 ### Minor Changes
